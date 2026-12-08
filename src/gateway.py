@@ -28,13 +28,13 @@ def sample_interval(vision_fps: float, max_fps: float) -> float:
 
 @dataclass(frozen=True)
 class Item:
-    """One ``realtime.delta.v1alpha`` item: the model's reply to one frame."""
+    """One ``realtime.delta.v1alpha`` item: the model's reply to one frame, or speech it heard."""
 
     item_id: int
-    frame_id: int
-    """The frame it read, from 0."""
     content: dict[str, Any]
     """The payload, tagged by ``object``."""
+    frame_id: int | None = None
+    """The frame it read, from 0; none on speech."""
     latency_ms: float | None = None
     """The model's time for the frame."""
     frame_ts: float | None = None
@@ -101,7 +101,7 @@ def observation(item: Item, *, model: str, latency_ms: float, keep: tuple[str, .
         "latency_ms": latency_ms,
         "gateway_ms": item.latency_ms,
         # The frame's number on the socket, from 1, as before items: frame_id counts from 0.
-        "frame": item.frame_id + 1,
+        "frame": None if item.frame_id is None else item.frame_id + 1,
     }
     return body
 

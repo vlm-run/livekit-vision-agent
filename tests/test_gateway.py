@@ -40,3 +40,10 @@ def test_a_chat_models_long_answer_is_published_whole():
     answer = "A forklift carries a pallet between rows of wrapped stock " * 4
     item = Item(item_id=1, frame_id=0, content={"object": "img.transcribe.text", "text": answer})
     assert observation(item, model="google/gemma4-e2b-it", latency_ms=1)["text"] == answer
+
+
+def test_speech_has_no_frame():
+    event = {"type": "realtime.delta.v1alpha", "item_id": 7, "content": {"object": "aud.transcribe.segments", "items": []}}
+    item = Item.parse(event)
+    assert item.frame_id is None
+    assert observation(item, model="vlm-run/live-preview", latency_ms=0)["_vlmrun"]["frame"] is None
