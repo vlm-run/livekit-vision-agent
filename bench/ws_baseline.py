@@ -24,7 +24,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from gateway import GatewaySession, message_content  # noqa: E402
+from gateway import GatewaySession, item_content  # noqa: E402
 
 BUS = "https://ultralytics.com/images/bus.jpg"
 
@@ -52,14 +52,10 @@ def frames() -> list[tuple[str, bytes]]:
 
 
 def summarize(ev) -> str:
-    text = message_content(ev.get("response"))
-    try:
-        body = json.loads(text) if isinstance(text, str) else text
-    except json.JSONDecodeError:
-        return str(text)[:160]
-    if isinstance(body, dict) and isinstance(body.get("items"), list):
+    body = item_content(ev.get("content"))
+    if isinstance(body.get("items"), list):
         return f"{len(body['items'])} items"
-    return str(text)[:160]
+    return str(body.get("text", body))[:160]
 
 
 def pct(xs: list[float], p: float) -> float:

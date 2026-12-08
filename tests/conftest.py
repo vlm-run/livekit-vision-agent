@@ -2,7 +2,7 @@
 
 It follows the protocol as observed on the live socket: ``session.create`` first, then
 ``session.created`` with ``max_fps``; each binary message is one frame, numbered from 1,
-answered by ``result``, ``frame.dropped`` or ``error``; ``session.close`` ends it with
+answered by a ``realtime.delta.v1alpha`` item, ``frame.dropped`` or ``error``; ``session.close`` ends it with
 ``session.stats``.
 """
 
@@ -21,14 +21,14 @@ Reply = Callable[[ServerConnection, int, bytes], Awaitable[None]]
 
 
 async def answer(ws: ServerConnection, frame: int, data: bytes) -> None:
-    content = json.dumps({"object": "img.pose.kpts", "items": [{"label": "person"}]})
     await ws.send(
         json.dumps(
             {
-                "type": "result",
-                "frame": frame,
+                "type": "realtime.delta.v1alpha",
+                "item_id": frame,
+                "frame_id": frame - 1,
                 "latency_ms": 45.0,
-                "response": {"choices": [{"message": {"content": content}}]},
+                "content": {"object": "img.pose.kpts", "items": [{"label": "person"}]},
             }
         )
     )

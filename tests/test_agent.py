@@ -93,12 +93,12 @@ class FakeSession:
             raise RuntimeError("connection lost")
         if FakeSession.drop_all:
             return None
-        content = json.dumps({"object": "img.pose.kpts", "items": [{"label": "person"}]})
         return {
-            "type": "result",
-            "frame": len(self.sent),
+            "type": "realtime.delta.v1alpha",
+            "item_id": len(self.sent),
+            "frame_id": len(self.sent) - 1,
             "latency_ms": 45.0,
-            "response": {"choices": [{"message": {"content": content}}]},
+            "content": {"object": "img.pose.kpts", "items": [{"label": "person"}]},
         }
 
     async def aclose(self) -> None:

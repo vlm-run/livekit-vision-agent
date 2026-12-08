@@ -1,6 +1,4 @@
-import json
-
-from gateway import message_content, observation, sample_interval
+from gateway import item_content, observation, sample_interval
 
 
 def test_sample_interval_uses_the_slower_cap():
@@ -9,17 +7,22 @@ def test_sample_interval_uses_the_slower_cap():
     assert sample_interval(0, 0) == 0.5
 
 
-def test_observation_parses_a_json_string_and_drops_a_mask():
-    body = json.dumps({"items": [{"label": "person"}], "mask": {"data": "x" * 500}})
+def test_observation_takes_the_items_container_and_drops_a_mask():
     event = {
-        "type": "result",
-        "frame": 3,
+        "type": "realtime.delta.v1alpha",
+        "frame_id": 3,
         "latency_ms": 12.5,
-        "response": {"choices": [{"message": {"content": body}}]},
+        "content": {"object": "img.segment.masks", "items": [{"label": "person"}], "mask": {"data": "x" * 500}},
     }
-    parsed = observation(event, model="usyd-community/vitpose-plus-large", latency_ms=40)
+    parsed = observation(event, model="facebook/sam3.1", latency_ms=40)
     assert parsed["items"] == [{"label": "person"}]
     assert parsed["mask"]["data"].startswith("<")
     assert parsed["_vlmrun"]["latency_ms"] == 40
-    assert parsed["_vlmrun"]["frame"] == 3
-    assert message_content(event["response"]) == body
+    assert parsed["_vlmrun"]["gateway_ms"] == 12.5
+    assert parsed["_vlmrun"]["frame"] == 4
+
+
+def test_a_chat_models_text_and_json_replies():
+    assert item_content({"object": "img.transcribe.text", "text": "A bakery."}) == {"text": "A bakery."}
+    assert item_content({"object": "img.transcribe.json", "data": {"people": 2}}) == {"people": 2}
+    assert item_content({"object": "img.transcribe.json", "data": [1, 2]}) == {"value": [1, 2]}

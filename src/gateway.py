@@ -1,9 +1,9 @@
 """One realtime session on the VLM Run gateway.
 
-The socket is ``WS /v1/ws``. The first message opens the session. Every later
-message is one JPEG, PNG, WebP, or GIF, sent as raw bytes. The server answers
-``result`` for that frame, or ``frame.dropped`` when the frame is too soon or
-the session is already busy.
+The socket is ``WS /v1/ws``. The first message opens the session, on reply format
+``v1alpha``. Every later message is one JPEG, PNG, WebP, or GIF, sent as raw bytes. The
+server answers a ``realtime.delta.v1alpha`` item for that frame, or ``frame.dropped``
+when the frame is too soon or the session is already busy.
 """
 
 from __future__ import annotations
@@ -25,15 +25,18 @@ def sample_interval(vision_fps: float, max_fps: float) -> float:
     return 1.0 / rate
 
 
-def message_content(response: object) -> object:
-    """The assistant text inside a chat-completion ``result.response``."""
-    if not isinstance(response, dict):
-        return None
-    choices = response.get("choices") or []
-    if not choices or not isinstance(choices[0], dict):
-        return None
-    message = choices[0].get("message") or {}
-    return message.get("content")
+def item_content(content: object) -> dict[str, Any]:
+    """The model's reply in an item's ``content``: a prompted model's object (``img.transcribe.json``)
+    or text (``img.transcribe.text``), else the structured container (``img.pose.kpts``, ...) as it is."""
+    if not isinstance(content, dict):
+        return {"value": content}
+    kind = content.get("object")
+    if kind == "img.transcribe.json":
+        data = content.get("data")
+        return data if isinstance(data, dict) else {"value": data}
+    if kind == "img.transcribe.text":
+        return {"text": content.get("text")}
+    return content
 
 
 def _trim(value: object) -> object:
@@ -58,14 +61,7 @@ def observation(
     Long strings are trimmed to keep the data channel small; ``keep`` names top-level
     fields (such as a SAM ``mask``) that are passed through whole.
     """
-    content = message_content(event.get("response"))
-    if isinstance(content, str):
-        try:
-            content = json.loads(content)
-        except json.JSONDecodeError:
-            content = {"text": content}
-    if not isinstance(content, dict):
-        content = {"value": content}
+    content = item_content(event.get("content"))
     body = _trim(content)
     if not isinstance(body, dict):
         body = {"value": body}
@@ -74,7 +70,8 @@ def observation(
         "model": model,
         "latency_ms": latency_ms,
         "gateway_ms": event.get("latency_ms"),
-        "frame": event.get("frame"),
+        # The frame's number on the socket, from 1, as before items: frame_id counts from 0.
+        "frame": None if event.get("frame_id") is None else event["frame_id"] + 1,
     }
     return body
 
@@ -107,7 +104,12 @@ class GatewaySession:
             max_size=8 * 1024 * 1024,
             open_timeout=30,
         )
-        opening: dict[str, object] = {"type": "session.create", "model": self.model, "max_inflight": 1}
+        opening: dict[str, object] = {
+            "type": "session.create",
+            "version": "v1alpha",
+            "model": self.model,
+            "max_inflight": 1,
+        }
         if self.method:
             opening["method"] = self.method
         if self.prompt:
@@ -143,8 +145,8 @@ class GatewaySession:
         if kind == "error":
             message = event.get("message") or event.get("error_type") or "frame failed"
             raise RuntimeError(str(message))
-        if kind != "result":
-            raise RuntimeError(f"expected result, got {kind}")
+        if kind != "realtime.delta.v1alpha":
+            raise RuntimeError(f"expected realtime.delta.v1alpha, got {kind}")
         return event
 
     async def aclose(self) -> None:
