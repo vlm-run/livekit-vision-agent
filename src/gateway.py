@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import dataclass, fields
 from typing import Any
 
 from websockets.asyncio.client import connect as ws_connect
@@ -25,18 +26,48 @@ def sample_interval(vision_fps: float, max_fps: float) -> float:
     return 1.0 / rate
 
 
-def item_content(content: object) -> dict[str, Any]:
-    """The model's reply in an item's ``content``: a prompted model's object (``img.transcribe.json``)
-    or text (``img.transcribe.text``), else the structured container (``img.pose.kpts``, ...) as it is."""
-    if not isinstance(content, dict):
-        return {"value": content}
-    kind = content.get("object")
-    if kind == "img.transcribe.json":
-        data = content.get("data")
-        return data if isinstance(data, dict) else {"value": data}
-    if kind == "img.transcribe.text":
-        return {"text": content.get("text")}
-    return content
+@dataclass(frozen=True)
+class Item:
+    """One ``realtime.delta.v1alpha`` item: the model's reply to one frame."""
+
+    item_id: int
+    frame_id: int
+    """The frame it read, from 0."""
+    content: dict[str, Any]
+    """The payload, tagged by ``object``."""
+    latency_ms: float | None = None
+    """The model's time for the frame."""
+    frame_ts: float | None = None
+
+    @classmethod
+    def parse(cls, event: dict[str, Any]) -> Item:
+        """The item in a ``realtime.delta.v1alpha`` event; fields this client does not read are left out."""
+        return cls(**{f.name: event[f.name] for f in fields(cls) if f.name in event})
+
+    @property
+    def reply(self) -> dict[str, Any]:
+        """The model's reply: a prompted model's object (``img.transcribe.json``) or text
+        (``img.transcribe.text``), else the structured container (``img.pose.kpts``, ...) as it is."""
+        match self.content:
+            case {"object": "img.transcribe.json", "data": dict() as data}:
+                return data
+            case {"object": "img.transcribe.json", "data": data}:
+                return {"value": data}
+            case {"object": "img.transcribe.text", "text": text}:
+                return {"text": text}
+            case _:
+                return self.content
+
+
+def _refusal(event: dict[str, Any], default: str) -> str:
+    """An ``error`` event's message, else its ``error_type``, else *default*."""
+    match event:
+        case {"message": str(message)} if message:
+            return message
+        case {"error_type": str(kind)} if kind:
+            return kind
+        case _:
+            return default
 
 
 def _trim(value: object) -> object:
@@ -53,15 +84,13 @@ def _trim(value: object) -> object:
     return value
 
 
-def observation(
-    event: dict[str, Any], *, model: str, latency_ms: float, keep: tuple[str, ...] = ()
-) -> dict[str, Any]:
+def observation(item: Item, *, model: str, latency_ms: float, keep: tuple[str, ...] = ()) -> dict[str, Any]:
     """The model's JSON for one frame, plus the timing the demo prints.
 
     Long strings are trimmed to keep the data channel small; ``keep`` names top-level
     fields (such as a SAM ``mask``) that are passed through whole.
     """
-    content = item_content(event.get("content"))
+    content = item.reply
     body = _trim(content)
     if not isinstance(body, dict):
         body = {"value": body}
@@ -69,9 +98,9 @@ def observation(
     body["_vlmrun"] = {
         "model": model,
         "latency_ms": latency_ms,
-        "gateway_ms": event.get("latency_ms"),
+        "gateway_ms": item.latency_ms,
         # The frame's number on the socket, from 1, as before items: frame_id counts from 0.
-        "frame": None if event.get("frame_id") is None else event["frame_id"] + 1,
+        "frame": item.frame_id + 1,
     }
     return body
 
@@ -117,15 +146,19 @@ class GatewaySession:
         if self.method_params:
             opening["method_params"] = self.method_params
         await self._ws.send(json.dumps(opening))
-        created = json.loads(await self._ws.recv())
-        if created.get("type") == "error":
-            message = created.get("message") or created.get("error_type") or "gateway refused the session"
-            raise RuntimeError(str(message))
-        if created.get("type") != "session.created":
-            raise RuntimeError(f"expected session.created, got {created.get('type')}")
-        self.max_fps = float(created.get("max_fps") or 0)
+        match json.loads(await self._ws.recv()):
+            case {"type": "session.created", "max_fps": int() | float() as max_fps}:
+                self.max_fps = float(max_fps)
+            case {"type": "session.created"}:
+                self.max_fps = 0.0
+            case {"type": "error"} as event:
+                raise RuntimeError(_refusal(event, "gateway refused the session"))
+            case {"type": kind}:
+                raise RuntimeError(f"expected session.created, got {kind}")
+            case other:
+                raise RuntimeError(f"expected session.created, got {other!r}")
 
-    async def send_jpeg(self, jpeg: bytes, timeout: float = 5.0) -> dict[str, Any] | None:
+    async def send_jpeg(self, jpeg: bytes, timeout: float = 5.0) -> Item | None:
         """Send one frame. ``None`` means the server dropped it.
 
         Raises ``TimeoutError`` when no reply arrives within ``timeout`` seconds; the
@@ -138,16 +171,17 @@ class GatewaySession:
             raw = await asyncio.wait_for(self._ws.recv(), timeout)
         except asyncio.TimeoutError:
             raise TimeoutError(f"no reply for the frame within {timeout:g}s") from None
-        event = json.loads(raw)
-        kind = event.get("type")
-        if kind == "frame.dropped":
-            return None
-        if kind == "error":
-            message = event.get("message") or event.get("error_type") or "frame failed"
-            raise RuntimeError(str(message))
-        if kind != "realtime.delta.v1alpha":
-            raise RuntimeError(f"expected realtime.delta.v1alpha, got {kind}")
-        return event
+        match json.loads(raw):
+            case {"type": "realtime.delta.v1alpha"} as event:
+                return Item.parse(event)
+            case {"type": "frame.dropped"}:
+                return None
+            case {"type": "error"} as event:
+                raise RuntimeError(_refusal(event, "frame failed"))
+            case {"type": kind}:
+                raise RuntimeError(f"expected realtime.delta.v1alpha, got {kind}")
+            case other:
+                raise RuntimeError(f"expected realtime.delta.v1alpha, got {other!r}")
 
     async def aclose(self) -> None:
         ws = self._ws

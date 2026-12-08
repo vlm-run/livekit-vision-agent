@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from gateway import GatewaySession
+from gateway import GatewaySession, Item
 
 JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 32
 
@@ -55,8 +55,9 @@ async def test_frame_goes_as_raw_bytes_and_result_comes_back(gateway):
     await session.aclose()
 
     assert gateway.frames == [JPEG], "one binary message per frame, not base64"
-    assert event is not None and event["type"] == "realtime.delta.v1alpha" and event["frame_id"] == 0
-    assert event["content"]["items"] == [{"label": "person"}]
+    assert event == Item(
+        item_id=1, frame_id=0, latency_ms=45.0, content={"object": "img.pose.kpts", "items": [{"label": "person"}]}
+    )
     assert gateway.creates[0]["version"] == "v1alpha"
 
 
