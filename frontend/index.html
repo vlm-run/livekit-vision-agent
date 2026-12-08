@@ -94,6 +94,10 @@ if (!crypto.randomUUID) {
       <p class="caps">Result JSON</p>
       <pre id="json">waiting for the agent</pre>
     </section>
+    <section class="card result" id="heard" hidden>
+      <p class="caps">Transcript</p>
+      <pre id="transcript"></pre>
+    </section>
   </div>
   <div class="rail">
     <section class="card">
@@ -137,7 +141,7 @@ const CLIPS = [
 const TILES = [["Webcam", null], ...CLIPS];
 // [label, model, method, default prompt ("" hides the prompt box)]
 const MODELS = [
-  ["Gemma 4 e2b", "google/gemma4-e2b-it:realtime", "chat", "Describe the frame in one sentence."],
+  ["Gemma 4 e2b", "google/gemma4-e2b-it", "chat", "Describe the frame in one sentence."],
   ["ViTPose+", "usyd-community/vitpose-plus-large", "pose", ""],
   ["RF-DETR", "roboflow/rfdetr-large", "detect", ""],
   ["SAM 3.1", "facebook/sam3.1", "segment", "person"],
@@ -284,6 +288,16 @@ async function connect() {
     if (meta.latency_ms != null) metrics(meta.latency_ms);
     log("result", `#${meta.seq}  ${Number(meta.latency_ms).toFixed(1)} ms  gateway ${meta.gateway_ms != null ? Number(meta.gateway_ms).toFixed(1) : "–"} ms  ${Array.isArray(body.items) ? body.items.length + " items" : "text"}`);
     if (meta.seq != null) { results.set(String(meta.seq), body); draw(String(meta.seq)); }
+  });
+  // Speech a model heard (vlm-run/live-preview), as it is said: each piece carries its own spacing.
+  // One stream for the session's speech, read chunk by chunk in the order it was said.
+  r.registerTextStreamHandler("transcript", async (reader) => {
+    const box = $("transcript");
+    $("heard").hidden = false;
+    for await (const text of reader) {
+      box.textContent = (box.textContent + text).slice(-2000);
+      box.scrollTop = box.scrollHeight;
+    }
   });
   r.registerTextStreamHandler("log", async (reader) => {
     try {

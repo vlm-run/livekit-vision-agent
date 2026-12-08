@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from gateway import GatewaySession
+from gateway import GatewaySession, RealtimeDeltaV1AlphaMessage
 
 JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 32
 
@@ -18,6 +18,7 @@ async def test_open_sends_session_create_with_bearer_and_reads_max_fps(gateway):
     assert gateway.headers[0]["Authorization"] == "Bearer key-1"
     assert gateway.creates[0] == {
         "type": "session.create",
+        "version": "v1alpha",
         "model": "usyd-community/vitpose-plus-large",
         "max_inflight": 1,
         "method": "pose",
@@ -54,9 +55,10 @@ async def test_frame_goes_as_raw_bytes_and_result_comes_back(gateway):
     await session.aclose()
 
     assert gateway.frames == [JPEG], "one binary message per frame, not base64"
-    assert event is not None and event["type"] == "result" and event["frame"] == 1
-    content = json.loads(event["response"]["choices"][0]["message"]["content"])
-    assert content["items"] == [{"label": "person"}]
+    assert event == RealtimeDeltaV1AlphaMessage(
+        item_id=1, frame_id=0, latency_ms=45.0, content={"object": "img.pose.kpts", "items": [{"label": "person"}]}
+    )
+    assert gateway.creates[0]["version"] == "v1alpha"
 
 
 async def test_dropped_frame_returns_none(gateway):

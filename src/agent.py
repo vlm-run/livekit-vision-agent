@@ -23,7 +23,7 @@ from livekit import rtc
 from livekit.agents import AutoSubscribe, JobContext, WorkerOptions, cli
 from PIL import Image
 
-from gateway import GatewaySession, observation, sample_interval
+from gateway import GatewaySession, RealtimeDeltaV1AlphaMessage, observation, sample_interval
 
 load_dotenv(".env.local")
 load_dotenv()
@@ -31,7 +31,7 @@ load_dotenv()
 logger = logging.getLogger("vlmrun-vision")
 
 GATEWAY_WS = os.environ.get("VLMRUN_GATEWAY_WS", "wss://gateway.vlm.run/v1/ws")
-MODEL = os.environ.get("VLMRUN_MODEL", "usyd-community/vitpose-plus-large")
+MODEL = os.environ.get("VLMRUN_MODEL", "google/gemma4-e2b-it")
 METHOD = os.environ.get("VLMRUN_METHOD", "")  # empty: the model's default method
 PROMPT = os.environ.get("VLMRUN_PROMPT", "")
 # JSON for the method, e.g. {"bbox_xywh": [0.1, 0.1, 0.4, 0.5]} for SAM segment_box.
@@ -167,9 +167,9 @@ class VisionAgent:
     def _event(self, kind: str, **data: object) -> None:
         """A session lifecycle event. The demo posts these to the page; here it is a hook."""
 
-    async def _publish(self, jpeg: bytes, event: dict, model: str, latency_ms: int, seq: int) -> None:
+    async def _publish(self, jpeg: bytes, item: RealtimeDeltaV1AlphaMessage, model: str, latency_ms: int, seq: int) -> None:
         """Post the result as JSON on the ``vision`` text stream."""
-        payload = observation(event, model=model, latency_ms=latency_ms, keep=self.keep)
+        payload = observation(item, model=model, latency_ms=latency_ms, keep=self.keep)
         payload["_vlmrun"]["seq"] = seq
         await self.room.local_participant.send_text(json.dumps(payload), topic=RESULT_TOPIC)
 

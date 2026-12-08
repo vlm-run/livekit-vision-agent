@@ -31,13 +31,15 @@ uv run frontend/serve.py
 
 `src/agent.py` on its own is the minimal worker: it posts each result on the `vision` topic and nothing else. Start from that file in your own app.
 
+[`examples/`](examples/README.md) has one agent per way media reaches the gateway: JPEG frames to Gemma 4 E2B, frames and microphone audio to VLM Run Live, the camera and microphone as one ffmpeg-encoded MPEG-TS stream, and Bloomberg TV read by the gateway itself.
+
 Open http://localhost:8080 and pick a clip, or **Webcam** to use your own camera.
 
 ## What the agent sends
 
-`session.create` names `VLMRUN_MODEL`, and nothing else is needed for ViTPose or RF-DETR. `VLMRUN_METHOD` is optional; empty uses the model's default method. `VLMRUN_PROMPT` is the session prompt (what SAM segments, or a chat model's question), and `VLMRUN_PARAMS` is JSON `method_params`.
+`session.create` names `VLMRUN_MODEL` and `version: v1alpha`, and nothing else is needed for ViTPose or RF-DETR. Each frame's reply is a `realtime.delta.v1alpha` item; the agent publishes its `content`: the container a structured model returns (`img.pose.kpts`, ...), a chat model's text as `{"text": ...}`, or its JSON object. `VLMRUN_METHOD` is optional; empty uses the model's default method. `VLMRUN_PROMPT` is the session prompt (what SAM segments, or a chat model's question), and `VLMRUN_PARAMS` is JSON `method_params`.
 
-The model must have a `realtime` block. A generative chat model is refused on this socket. The default is `usyd-community/vitpose-plus-large`.
+The model must have a `realtime` block. A generative chat model is refused on this socket. The default is `google/gemma4-e2b-it`; set `VLMRUN_PROMPT` to the question it answers for each frame.
 
 `VISION_FPS` is a local cap. The session also enforces the model's `max_fps`, and a frame that arrives sooner comes back as `frame.dropped`. The agent keeps only the newest frame, so a slow result never queues an old one.
 
