@@ -34,3 +34,9 @@ def test_a_chat_models_text_and_json_replies():
     assert reply({"object": "img.transcribe.text", "text": "A bakery."}) == {"text": "A bakery."}
     assert reply({"object": "img.transcribe.json", "data": {"people": 2}}) == {"people": 2}
     assert reply({"object": "img.transcribe.json", "data": [1, 2]}) == {"value": [1, 2]}
+
+
+def test_a_chat_models_long_answer_is_published_whole():
+    answer = "A forklift carries a pallet between rows of wrapped stock " * 4
+    item = Item(item_id=1, frame_id=0, content={"object": "img.transcribe.text", "text": answer})
+    assert observation(item, model="google/gemma4-e2b-it", latency_ms=1)["text"] == answer

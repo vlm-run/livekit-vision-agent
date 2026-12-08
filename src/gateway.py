@@ -88,13 +88,14 @@ def observation(item: Item, *, model: str, latency_ms: float, keep: tuple[str, .
     """The model's JSON for one frame, plus the timing the demo prints.
 
     Long strings are trimmed to keep the data channel small; ``keep`` names top-level
-    fields (such as a SAM ``mask``) that are passed through whole.
+    fields (such as a SAM ``mask``) that are passed through whole, and a chat model's
+    ``text`` (its answer) always is.
     """
     content = item.reply
     body = _trim(content)
     if not isinstance(body, dict):
         body = {"value": body}
-    body.update({k: content[k] for k in keep if k in content})
+    body.update({k: content[k] for k in (*keep, "text") if k in content})
     body["_vlmrun"] = {
         "model": model,
         "latency_ms": latency_ms,
