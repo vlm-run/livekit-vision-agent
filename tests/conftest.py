@@ -42,6 +42,8 @@ class FakeGateway:
         self.headers: list[Headers] = []
         self.creates: list[dict[str, Any]] = []
         self.frames: list[bytes] = []
+        self.events: list[dict[str, Any]] = []
+        """Text events after session.create (input_audio_buffer.append, session.close)."""
         self.closes = 0
         self.url = ""
 
@@ -59,7 +61,10 @@ class FakeGateway:
             if isinstance(message, bytes):
                 self.frames.append(message)
                 await self.reply(ws, len(self.frames), message)
-            elif json.loads(message).get("type") == "session.close":
+                continue
+            event = json.loads(message)
+            self.events.append(event)
+            if event["type"] == "session.close":
                 self.closes += 1
                 try:
                     await ws.send(json.dumps({"type": "session.stats", "reads": len(self.frames)}))

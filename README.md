@@ -31,6 +31,8 @@ uv run frontend/serve.py
 
 `src/agent.py` on its own is the minimal worker: it posts each result on the `vision` topic and nothing else. Start from that file in your own app.
 
+[`examples/`](examples/README.md) has one agent per way media reaches the gateway: JPEG frames to Gemma 4 E2B, frames and microphone audio to VLM Run Live, the camera and microphone as one ffmpeg-encoded MPEG-TS stream, and Bloomberg TV read by the gateway itself.
+
 Open http://localhost:8080 and pick a clip, or **Webcam** to use your own camera.
 
 ## What the agent sends
