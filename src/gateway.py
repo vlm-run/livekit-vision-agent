@@ -27,7 +27,7 @@ def sample_interval(vision_fps: float, max_fps: float) -> float:
 
 
 @dataclass(frozen=True)
-class Item:
+class RealtimeDeltaV1AlphaMessage:
     """One ``realtime.delta.v1alpha`` item: the model's reply to one frame, or speech it heard."""
 
     item_id: int
@@ -40,7 +40,7 @@ class Item:
     frame_ts: float | None = None
 
     @classmethod
-    def parse(cls, event: dict[str, Any]) -> Item:
+    def parse(cls, event: dict[str, Any]) -> RealtimeDeltaV1AlphaMessage:
         """The item in a ``realtime.delta.v1alpha`` event; fields this client does not read are left out."""
         return cls(**{f.name: event[f.name] for f in fields(cls) if f.name in event})
 
@@ -84,7 +84,7 @@ def _trim(value: object) -> object:
     return value
 
 
-def observation(item: Item, *, model: str, latency_ms: float, keep: tuple[str, ...] = ()) -> dict[str, Any]:
+def observation(item: RealtimeDeltaV1AlphaMessage, *, model: str, latency_ms: float, keep: tuple[str, ...] = ()) -> dict[str, Any]:
     """The model's JSON for one frame, plus the timing the demo prints.
 
     Long strings are trimmed to keep the data channel small; ``keep`` names top-level
@@ -159,7 +159,7 @@ class GatewaySession:
             case other:
                 raise RuntimeError(f"expected session.created, got {other!r}")
 
-    async def send_jpeg(self, jpeg: bytes, timeout: float = 5.0) -> Item | None:
+    async def send_jpeg(self, jpeg: bytes, timeout: float = 5.0) -> RealtimeDeltaV1AlphaMessage | None:
         """Send one frame. ``None`` means the server dropped it.
 
         Raises ``TimeoutError`` when no reply arrives within ``timeout`` seconds; the
@@ -174,7 +174,7 @@ class GatewaySession:
             raise TimeoutError(f"no reply for the frame within {timeout:g}s") from None
         match json.loads(raw):
             case {"type": "realtime.delta.v1alpha"} as event:
-                return Item.parse(event)
+                return RealtimeDeltaV1AlphaMessage.parse(event)
             case {"type": "frame.dropped"}:
                 return None
             case {"type": "error"} as event:

@@ -11,7 +11,7 @@ from livekit import rtc
 from PIL import Image
 
 import agent
-from gateway import Item
+from gateway import RealtimeDeltaV1AlphaMessage
 
 
 def rgb_frame(width: int = 64, height: int = 48) -> rtc.VideoFrame:
@@ -83,7 +83,7 @@ class FakeSession:
             FakeSession.open_failures -= 1
             raise RuntimeError("gateway unavailable")
 
-    async def send_jpeg(self, jpeg: bytes, timeout: float = 5.0) -> Item | None:
+    async def send_jpeg(self, jpeg: bytes, timeout: float = 5.0) -> RealtimeDeltaV1AlphaMessage | None:
         self.sent.append(jpeg)
         if FakeSession.stalls:
             FakeSession.stalls -= 1
@@ -94,7 +94,7 @@ class FakeSession:
             raise RuntimeError("connection lost")
         if FakeSession.drop_all:
             return None
-        return Item(
+        return RealtimeDeltaV1AlphaMessage(
             item_id=len(self.sent),
             frame_id=len(self.sent) - 1,
             latency_ms=45.0,

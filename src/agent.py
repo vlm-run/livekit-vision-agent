@@ -23,7 +23,7 @@ from livekit import rtc
 from livekit.agents import AutoSubscribe, JobContext, WorkerOptions, cli
 from PIL import Image
 
-from gateway import GatewaySession, Item, observation, sample_interval
+from gateway import GatewaySession, RealtimeDeltaV1AlphaMessage, observation, sample_interval
 
 load_dotenv(".env.local")
 load_dotenv()
@@ -167,7 +167,7 @@ class VisionAgent:
     def _event(self, kind: str, **data: object) -> None:
         """A session lifecycle event. The demo posts these to the page; here it is a hook."""
 
-    async def _publish(self, jpeg: bytes, item: Item, model: str, latency_ms: int, seq: int) -> None:
+    async def _publish(self, jpeg: bytes, item: RealtimeDeltaV1AlphaMessage, model: str, latency_ms: int, seq: int) -> None:
         """Post the result as JSON on the ``vision`` text stream."""
         payload = observation(item, model=model, latency_ms=latency_ms, keep=self.keep)
         payload["_vlmrun"]["seq"] = seq

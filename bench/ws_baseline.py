@@ -24,7 +24,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from gateway import GatewaySession, Item  # noqa: E402
+from gateway import GatewaySession, RealtimeDeltaV1AlphaMessage  # noqa: E402
 
 BUS = "https://ultralytics.com/images/bus.jpg"
 
@@ -51,7 +51,7 @@ def frames() -> list[tuple[str, bytes]]:
     ]
 
 
-def summarize(item: Item) -> str:
+def summarize(item: RealtimeDeltaV1AlphaMessage) -> str:
     match item.reply:
         case {"items": list(items)}:
             return f"{len(items)} items"
