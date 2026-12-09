@@ -1,15 +1,16 @@
 """One realtime session on the VLM Run gateway.
 
-The socket is ``WS /v1/ws``. The first message opens the session. Every later
-message is one JPEG, PNG, WebP, or GIF, sent as raw bytes. The server answers
-``result`` for that frame, or ``frame.dropped`` when the frame is too soon or
-the session is already busy.
+The socket is ``WS /v1/ws``. The first message opens the session, on reply format
+``v1alpha``. Every later message is one JPEG, PNG, WebP, or GIF, sent as raw bytes. The
+server answers a ``realtime.delta.v1alpha`` item for that frame, or ``frame.dropped``
+when the frame is too soon or the session is already busy.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import dataclass, fields
 from typing import Any
 
 from websockets.asyncio.client import connect as ws_connect
@@ -25,15 +26,48 @@ def sample_interval(vision_fps: float, max_fps: float) -> float:
     return 1.0 / rate
 
 
-def message_content(response: object) -> object:
-    """The assistant text inside a chat-completion ``result.response``."""
-    if not isinstance(response, dict):
-        return None
-    choices = response.get("choices") or []
-    if not choices or not isinstance(choices[0], dict):
-        return None
-    message = choices[0].get("message") or {}
-    return message.get("content")
+@dataclass(frozen=True)
+class RealtimeDeltaV1AlphaMessage:
+    """One ``realtime.delta.v1alpha`` item: the model's reply to one frame, or speech it heard."""
+
+    item_id: int
+    content: dict[str, Any]
+    """The payload, tagged by ``object``."""
+    frame_id: int | None = None
+    """The frame it read, from 0; none on speech."""
+    latency_ms: float | None = None
+    """The model's time for the frame."""
+    frame_ts: float | None = None
+
+    @classmethod
+    def parse(cls, event: dict[str, Any]) -> RealtimeDeltaV1AlphaMessage:
+        """The item in a ``realtime.delta.v1alpha`` event; fields this client does not read are left out."""
+        return cls(**{f.name: event[f.name] for f in fields(cls) if f.name in event})
+
+    @property
+    def reply(self) -> dict[str, Any]:
+        """The model's reply: a prompted model's object (``img.transcribe.json``) or text
+        (``img.transcribe.text``), else the structured container (``img.pose.kpts``, ...) as it is."""
+        match self.content:
+            case {"object": "img.transcribe.json", "data": dict() as data}:
+                return data
+            case {"object": "img.transcribe.json", "data": data}:
+                return {"value": data}
+            case {"object": "img.transcribe.text", "text": text}:
+                return {"text": text}
+            case _:
+                return self.content
+
+
+def _refusal(event: dict[str, Any], default: str) -> str:
+    """An ``error`` event's message, else its ``error_type``, else *default*."""
+    match event:
+        case {"message": str(message)} if message:
+            return message
+        case {"error_type": str(kind)} if kind:
+            return kind
+        case _:
+            return default
 
 
 def _trim(value: object) -> object:
@@ -50,31 +84,24 @@ def _trim(value: object) -> object:
     return value
 
 
-def observation(
-    event: dict[str, Any], *, model: str, latency_ms: float, keep: tuple[str, ...] = ()
-) -> dict[str, Any]:
+def observation(item: RealtimeDeltaV1AlphaMessage, *, model: str, latency_ms: float, keep: tuple[str, ...] = ()) -> dict[str, Any]:
     """The model's JSON for one frame, plus the timing the demo prints.
 
     Long strings are trimmed to keep the data channel small; ``keep`` names top-level
-    fields (such as a SAM ``mask``) that are passed through whole.
+    fields (such as a SAM ``mask``) that are passed through whole, and a chat model's
+    ``text`` (its answer) always is.
     """
-    content = message_content(event.get("response"))
-    if isinstance(content, str):
-        try:
-            content = json.loads(content)
-        except json.JSONDecodeError:
-            content = {"text": content}
-    if not isinstance(content, dict):
-        content = {"value": content}
+    content = item.reply
     body = _trim(content)
     if not isinstance(body, dict):
         body = {"value": body}
-    body.update({k: content[k] for k in keep if k in content})
+    body.update({k: content[k] for k in (*keep, "text") if k in content})
     body["_vlmrun"] = {
         "model": model,
         "latency_ms": latency_ms,
-        "gateway_ms": event.get("latency_ms"),
-        "frame": event.get("frame"),
+        "gateway_ms": item.latency_ms,
+        # The frame's number on the socket, from 1, as before items: frame_id counts from 0.
+        "frame": None if item.frame_id is None else item.frame_id + 1,
     }
     return body
 
@@ -107,7 +134,12 @@ class GatewaySession:
             max_size=8 * 1024 * 1024,
             open_timeout=30,
         )
-        opening: dict[str, object] = {"type": "session.create", "model": self.model, "max_inflight": 1}
+        opening: dict[str, object] = {
+            "type": "session.create",
+            "version": "v1alpha",
+            "model": self.model,
+            "max_inflight": 1,
+        }
         if self.method:
             opening["method"] = self.method
         if self.prompt:
@@ -115,15 +147,19 @@ class GatewaySession:
         if self.method_params:
             opening["method_params"] = self.method_params
         await self._ws.send(json.dumps(opening))
-        created = json.loads(await self._ws.recv())
-        if created.get("type") == "error":
-            message = created.get("message") or created.get("error_type") or "gateway refused the session"
-            raise RuntimeError(str(message))
-        if created.get("type") != "session.created":
-            raise RuntimeError(f"expected session.created, got {created.get('type')}")
-        self.max_fps = float(created.get("max_fps") or 0)
+        match json.loads(await self._ws.recv()):
+            case {"type": "session.created", "max_fps": int() | float() as max_fps}:
+                self.max_fps = float(max_fps)
+            case {"type": "session.created"}:
+                self.max_fps = 0.0
+            case {"type": "error"} as event:
+                raise RuntimeError(_refusal(event, "gateway refused the session"))
+            case {"type": kind}:
+                raise RuntimeError(f"expected session.created, got {kind}")
+            case other:
+                raise RuntimeError(f"expected session.created, got {other!r}")
 
-    async def send_jpeg(self, jpeg: bytes, timeout: float = 5.0) -> dict[str, Any] | None:
+    async def send_jpeg(self, jpeg: bytes, timeout: float = 5.0) -> RealtimeDeltaV1AlphaMessage | None:
         """Send one frame. ``None`` means the server dropped it.
 
         Raises ``TimeoutError`` when no reply arrives within ``timeout`` seconds; the
@@ -136,16 +172,17 @@ class GatewaySession:
             raw = await asyncio.wait_for(self._ws.recv(), timeout)
         except asyncio.TimeoutError:
             raise TimeoutError(f"no reply for the frame within {timeout:g}s") from None
-        event = json.loads(raw)
-        kind = event.get("type")
-        if kind == "frame.dropped":
-            return None
-        if kind == "error":
-            message = event.get("message") or event.get("error_type") or "frame failed"
-            raise RuntimeError(str(message))
-        if kind != "result":
-            raise RuntimeError(f"expected result, got {kind}")
-        return event
+        match json.loads(raw):
+            case {"type": "realtime.delta.v1alpha"} as event:
+                return RealtimeDeltaV1AlphaMessage.parse(event)
+            case {"type": "frame.dropped"}:
+                return None
+            case {"type": "error"} as event:
+                raise RuntimeError(_refusal(event, "frame failed"))
+            case {"type": kind}:
+                raise RuntimeError(f"expected realtime.delta.v1alpha, got {kind}")
+            case other:
+                raise RuntimeError(f"expected realtime.delta.v1alpha, got {other!r}")
 
     async def aclose(self) -> None:
         ws = self._ws

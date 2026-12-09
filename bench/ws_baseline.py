@@ -24,7 +24,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from gateway import GatewaySession, message_content  # noqa: E402
+from gateway import GatewaySession, RealtimeDeltaV1AlphaMessage  # noqa: E402
 
 BUS = "https://ultralytics.com/images/bus.jpg"
 
@@ -51,15 +51,14 @@ def frames() -> list[tuple[str, bytes]]:
     ]
 
 
-def summarize(ev) -> str:
-    text = message_content(ev.get("response"))
-    try:
-        body = json.loads(text) if isinstance(text, str) else text
-    except json.JSONDecodeError:
-        return str(text)[:160]
-    if isinstance(body, dict) and isinstance(body.get("items"), list):
-        return f"{len(body['items'])} items"
-    return str(text)[:160]
+def summarize(item: RealtimeDeltaV1AlphaMessage) -> str:
+    match item.reply:
+        case {"items": list(items)}:
+            return f"{len(items)} items"
+        case {"text": text}:
+            return str(text)[:160]
+        case body:
+            return str(body)[:160]
 
 
 def pct(xs: list[float], p: float) -> float:
@@ -105,8 +104,8 @@ async def run_fps(session, fps, n, frame_set):
             drops += 1
         else:
             rtts.append(rtt)
-            if ev.get("latency_ms") is not None:
-                gw.append(float(ev["latency_ms"]))
+            if ev.latency_ms is not None:
+                gw.append(float(ev.latency_ms))
             sample.setdefault(name, summarize(ev))
         await asyncio.sleep(max(0.0, interval - (time.perf_counter() - t0)))
     return {

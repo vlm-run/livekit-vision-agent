@@ -15,7 +15,10 @@ jobs:
       - run: uv run pytest -q -rxX
 
   # Real LiveKit room against the live VLM Run socket. Runs only where the secrets exist.
+  # Manual only for now: the repo's VLMRUN_API_KEY is on the free plan (5 sessions a day), which every push and PR run
+  # used up. Put it back on push and pull_request once the secret holds a paid-plan key.
   room:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
